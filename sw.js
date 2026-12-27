@@ -1,13 +1,27 @@
 // Lets the bingo card open without a signal after one online visit.
 const CACHE = "bingo-offline:" + self.registration.scope;
+const PHOTO = "https://thumb.wikimedia.org/wikipedia/commons/thumb/b/b1/Enchanted_Rock_Panorama_2012.jpg/1280px-Enchanted_Rock_Panorama_2012.jpg";
 
 self.addEventListener("install", e => {
   self.skipWaiting();
-  e.waitUntil(caches.open(CACHE).then(c => c.add(new Request("./", { cache: "reload" }))));
+  e.waitUntil(caches.open(CACHE).then(async c => {
+    await c.add(new Request("./", { cache: "reload" }));
+    await c.add(new Request(PHOTO, { mode: "cors" })).catch(() => {}); // the game works without it
+  }));
 });
 self.addEventListener("activate", e => e.waitUntil(self.clients.claim()));
 
 self.addEventListener("fetch", e => {
+  if (e.request.url === PHOTO) {
+    e.respondWith((async () => {
+      const cache = await caches.open(CACHE), saved = await cache.match(PHOTO);
+      if (saved) return saved;
+      const r = await fetch(PHOTO, { mode: "cors" });
+      if (r.ok) await cache.put(PHOTO, r.clone());
+      return r;
+    })());
+    return;
+  }
   if (e.request.mode !== "navigate") return;
   e.respondWith((async () => {
     const cache = await caches.open(CACHE);
