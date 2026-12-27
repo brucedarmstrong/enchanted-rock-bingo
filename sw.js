@@ -1,22 +1,26 @@
 // Lets the bingo card open without a signal after one online visit.
 const CACHE = "bingo-offline:" + self.registration.scope;
-const PHOTO = "https://thumb.wikimedia.org/wikipedia/commons/thumb/b/b1/Enchanted_Rock_Panorama_2012.jpg/1280px-Enchanted_Rock_Panorama_2012.jpg";
+const PHOTO = new URL("enchanted-rock.jpg", self.registration.scope).href;
 
 self.addEventListener("install", e => {
   self.skipWaiting();
   e.waitUntil(caches.open(CACHE).then(async c => {
     await c.add(new Request("./", { cache: "reload" }));
-    await c.add(new Request(PHOTO, { mode: "cors" })).catch(() => {}); // the game works without it
+    await c.add(new Request(PHOTO, { cache: "reload" })).catch(() => {}); // the game works without it
   }));
 });
-self.addEventListener("activate", e => e.waitUntil(self.clients.claim()));
+self.addEventListener("activate", e => e.waitUntil((async () => {
+  const cache = await caches.open(CACHE);
+  for (const r of await cache.keys()) if (!r.url.startsWith(self.registration.scope)) await cache.delete(r); // old header photo
+  await self.clients.claim();
+})()));
 
 self.addEventListener("fetch", e => {
   if (e.request.url === PHOTO) {
     e.respondWith((async () => {
       const cache = await caches.open(CACHE), saved = await cache.match(PHOTO);
       if (saved) return saved;
-      const r = await fetch(PHOTO, { mode: "cors" });
+      const r = await fetch(PHOTO);
       if (r.ok) await cache.put(PHOTO, r.clone());
       return r;
     })());
