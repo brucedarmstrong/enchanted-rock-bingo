@@ -41,25 +41,61 @@
   .cell.line { background: #ffd75e; }
   .cell:focus-visible { outline: 3px solid #7fd6ff; outline-offset: 1px; }
   footer { margin-top: 14px; text-align: center; }
-  #clear {
+  footer button {
     min-height: 44px; padding: 0 18px; border: 1px solid #8fb5ac; border-radius: 8px;
     background: transparent; color: #fff; font: inherit; cursor: pointer;
   }
   #offline { margin: 10px 0 0; min-height: 1.4em; font-size: .9rem; color: #cfe2dd; }
   #note { margin: 10px 0 0; font-size: .9rem; color: #cfe2dd; }
+  .actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; }
+  #open-group, #back { background: #ffd75e; border-color: #ffd75e; color: #1d2422; font-weight: 700; }
+  [hidden] { display: none !important; }
+  #modes { display: flex; justify-content: center; margin: 14px 0; }
+  #modes button {
+    min-height: 44px; min-width: 120px; border: 1px solid #8fb5ac;
+    background: transparent; color: #fff; font: inherit; cursor: pointer;
+  }
+  #modes button:first-child { border-radius: 8px 0 0 8px; }
+  #modes button:last-child { border-radius: 0 8px 8px 0; border-left: 0; }
+  #modes button[aria-pressed="true"] { background: #fffaf0; color: #1d2422; font-weight: 700; }
+  button:focus-visible { outline: 3px solid #7fd6ff; outline-offset: 2px; }
+  #boards { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 14px; margin: 0; padding: 0; list-style: none; }
+  #boards li { padding: 10px; border-radius: 10px; background: #0b2b26; }
+  #boards li.me { outline: 2px solid #ffd75e; }
+  #boards b { display: block; font-size: 1.05rem; }
+  #boards small { display: block; min-height: 1.3em; font-size: .88rem; color: #cfe2dd; }
+  .mini { display: grid; gap: 3px; margin-top: 8px; }
+  .mini i { aspect-ratio: 1; border-radius: 3px; background: #fffaf0; }
+  .mini i.on { background: #f2705a; }
+  .mini i.on.line { background: #ffd75e; }
+  #group-note { min-height: 1.5em; margin: 6px 0 0; text-align: center; color: #cfe2dd; }
   @media (prefers-reduced-motion: reduce) { .cell::before { transition: none; } }
 </style>
 </head>
 <body>
-<main>
+<main id="play">
   <h1 id="title"></h1>
   <p id="status" role="status"></p>
   <div id="card" role="group" aria-label="Bingo card"></div>
   <footer>
-    <button id="clear" type="button">Clear my marks</button>
+    <div class="actions">
+      <button id="open-group" type="button" hidden>See everyone's progress</button>
+      <button id="clear" type="button">Clear my marks</button>
+    </div>
     <p id="offline" role="status"></p>
     <p id="note" hidden>This browser is blocking storage, so your card won't be saved.</p>
   </footer>
+</main>
+
+<main id="group" hidden>
+  <h1 id="group-title" tabindex="-1">Everyone's progress</h1>
+  <p id="group-note" role="status"></p>
+  <div id="modes" role="group" aria-label="Game type">
+    <button type="button" data-mode="bingo">Bingo</button>
+    <button type="button" data-mode="blackout">Blackout</button>
+  </div>
+  <ul id="boards"></ul>
+  <footer><button id="back" type="button">Back to my card</button></footer>
 </main>
 
 <script>
@@ -116,10 +152,16 @@ Holly complains about her phone camera
 Travis finishes meal before Andrew is half done
 `;
 
+// Shared progress page. Only which squares are filled is sent: no names, no item text.
+// Leave empty ("") to turn the page off.
+const DATABASE_URL = "https://bingo-6907e-default-rtdb.firebaseio.com";
+
 /* ============ END OF EDITS ============ */
 
 const items = [...new Set(ITEMS.split("\n").map(s => s.trim()).filter(Boolean))];
-const KEY = "bingo:" + location.pathname + ":" + GAME_ID;
+// Adding ?test to the address uses a separate practice card and practice group.
+const GAME = GAME_ID + (new URLSearchParams(location.search).has("test") ? "-test" : "");
+const KEY = "bingo:" + location.pathname + ":" + GAME;
 const $ = id => document.getElementById(id);
 const cardEl = $("card"), statusEl = $("status");
 
@@ -157,14 +199,18 @@ function save() {
   catch (e) { $("note").hidden = false; }
 }
 
-function winningLines() {
-  const n = state.size, r = [...Array(n).keys()], lines = [];
+function allLines(n) {
+  const r = [...Array(n).keys()], lines = [];
   r.forEach(a => {
     lines.push(r.map(b => a * n + b));
     lines.push(r.map(b => b * n + a));
   });
   lines.push(r.map(a => a * n + a), r.map(a => a * n + n - 1 - a));
-  return lines.filter(l => l.every(i => state.marks[i]));
+  return lines;
+}
+
+function winningLines() {
+  return allLines(state.size).filter(l => l.every(i => state.marks[i]));
 }
 
 function update() {
@@ -200,7 +246,7 @@ function build() {
     const b = document.createElement("button"), t = document.createElement("span");
     b.type = "button"; b.className = "cell"; t.textContent = text; b.append(t);
     if (i !== (state.cells.length - 1) / 2) {
-      b.addEventListener("click", () => { state.marks[i] = !state.marks[i]; save(); update(); });
+      b.addEventListener("click", () => { state.marks[i] = !state.marks[i]; save(); update(); share(); });
     }
     cardEl.append(b);
   });
@@ -219,9 +265,134 @@ if (items.length < 8) {
   $("clear").addEventListener("click", () => {
     if (!confirm("Clear all your marks? You'll keep the same card.")) return;
     state.marks = state.marks.map((_, i) => i === (state.cells.length - 1) / 2);
-    save(); update();
+    save(); update(); share();
   });
 }
+
+/* ---------- Everyone's progress ---------- */
+
+const GROUP_URL = DATABASE_URL.replace(/\/+$/, "") + "/bingo/" + GAME;
+const sharing = !!(DATABASE_URL && state && state.size === 5);
+const FREE_ONLY = 1 << 12, ALL = 2 ** 25 - 1;
+let group = { boards: {}, at: 0, sent: null, id: "" }, mode = "bingo";
+let sending = false, sendTimer, pollTimer, failed = false;
+
+function saveGroup() { try { localStorage.setItem(KEY + ":group", JSON.stringify(group)); } catch (e) {} }
+const mask = () => state.marks.reduce((m, on, i) => on ? m + 2 ** i : m, 0);
+const isOn = (m, i) => !!(m & (1 << i));
+const count = m => { let c = 0; for (let i = 0; i < 25; i++) c += isOn(m, i); return c; };
+
+// Send my squares soon. If there's no signal, keep trying until it works.
+function share(wait = 600) {
+  if (!sharing) return;
+  clearTimeout(sendTimer);
+  sendTimer = setTimeout(send, wait);
+  if (!$("group").hidden) drawGroup();
+}
+async function send() {
+  const now = mask();
+  if (sending || now === group.sent || (group.sent === null && now === FREE_ONLY)) return;
+  sending = true;
+  let ok = false;
+  try {
+    ok = (await fetch(GROUP_URL + "/" + group.id + ".json",
+      { method: "PUT", body: String(now), keepalive: true, signal: timeout(10000) })).ok;
+  } catch (e) {}
+  sending = false;
+  if (ok) { group.sent = now; saveGroup(); }
+  if (mask() !== group.sent) share(ok ? 0 : 15000);
+}
+function timeout(ms) { const c = new AbortController(); setTimeout(() => c.abort(), ms); return c.signal; }
+
+async function poll() {
+  clearTimeout(pollTimer);
+  if ($("group").hidden || document.hidden) return;
+  try {
+    const res = await fetch(GROUP_URL + ".json", { cache: "no-store", signal: timeout(10000) });
+    if (!res.ok) throw 0;
+    const data = await res.json() || {}, boards = {};
+    for (const id of Object.keys(data).slice(0, 60)) {
+      const m = data[id];
+      if (Number.isInteger(m) && m >= 0 && m <= ALL) boards[id] = m;
+    }
+    group.boards = boards; group.at = Date.now(); failed = false; saveGroup();
+  } catch (e) { failed = true; }
+  drawGroup();
+  clearTimeout(pollTimer);
+  if (!$("group").hidden) pollTimer = setTimeout(poll, 5000);
+}
+
+function drawGroup() {
+  const lines = allLines(5), all = { ...group.boards, [group.id]: mask() };
+  const list = Object.entries(all).filter(([id, m]) => id === group.id || count(m) > 1).map(([id, m]) => {
+    const won = lines.filter(l => l.every(i => isOn(m, i)));
+    return { id, m, won, filled: count(m) - isOn(m, 12),
+      away: Math.min(...lines.map(l => l.filter(i => !isOn(m, i)).length)) };
+  });
+  list.sort((a, b) => (mode === "bingo" ? a.away - b.away || b.won.length - a.won.length : 0)
+    || b.filled - a.filled || (a.id < b.id ? -1 : 1));
+  $("boards").replaceChildren(...list.map(c => {
+    const li = document.createElement("li"), head = document.createElement("b"),
+      sub = document.createElement("small"), mini = document.createElement("div");
+    if (mode === "bingo") {
+      head.textContent = c.won.length > 1 ? "BINGO! " + c.won.length + " lines" : c.won.length ? "BINGO!" : c.away + " to go";
+      sub.textContent = c.filled + " of 24 filled";
+    } else {
+      head.textContent = c.filled === 24 ? "BLACKOUT!" : (24 - c.filled) + " to go";
+      sub.textContent = c.filled + " of 24 filled";
+    }
+    if (c.id === group.id) { li.className = "me"; sub.textContent = "You · " + sub.textContent; }
+    const gold = new Set(c.won.flat());
+    mini.className = "mini"; mini.setAttribute("aria-hidden", "true");
+    mini.style.gridTemplateColumns = "repeat(5, 1fr)";
+    for (let i = 0; i < 25; i++) {
+      const sq = document.createElement("i");
+      if (isOn(c.m, i)) sq.className = gold.has(i) ? "on line" : "on";
+      mini.append(sq);
+    }
+    li.append(head, sub, mini);
+    return li;
+  }));
+  document.querySelectorAll("#modes button").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.mode === mode)));
+  const time = group.at && new Date(group.at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  const note = failed ? (time ? "No signal. Last updated " + time : "No signal. Showing only your card.")
+    : !group.at ? "Loading…"
+    : list.length < 2 ? "Other cards appear after their first mark" : "Updates by itself";
+  if ($("group-note").textContent !== note) $("group-note").textContent = note;
+}
+
+function route() {
+  const show = sharing && location.hash === "#group";
+  $("play").hidden = show; $("group").hidden = !show;
+  if (show) { drawGroup(); poll(); $("group-title").focus({ preventScroll: true }); scrollTo(0, 0); }
+  else { clearTimeout(pollTimer); if (state) fit(); }
+}
+
+if (sharing) {
+  try {
+    const g = JSON.parse(localStorage.getItem(KEY + ":group"));
+    if (g && /^[a-z0-9]{12}$/.test(g.id)) group = { ...group, ...g };
+  } catch (e) {}
+  if (!group.id) {
+    for (let i = 0; i < 12; i++) group.id += "abcdefghijklmnopqrstuvwxyz0123456789"[random(36)];
+    saveGroup();
+  }
+  $("open-group").hidden = false;
+  $("open-group").addEventListener("click", () => { location.hash = "group"; });
+  $("back").addEventListener("click", () => {
+    history.replaceState(null, "", location.pathname + location.search);
+    route();
+  });
+  $("modes").addEventListener("click", e => {
+    if (e.target.dataset.mode) { mode = e.target.dataset.mode; drawGroup(); }
+  });
+  addEventListener("online", () => { share(0); poll(); });
+  addEventListener("pagehide", send);
+  document.addEventListener("visibilitychange", () => { if (document.hidden) send(); else { share(0); poll(); } });
+  share(0);
+}
+addEventListener("hashchange", route);
+route();
 
 if ("serviceWorker" in navigator) {
   navigator.serviceWorker.register("sw.js").catch(() => {});
