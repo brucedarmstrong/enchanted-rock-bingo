@@ -1,0 +1,222 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#14453d">
+<title>Enchanted Rock Bingo</title>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh; min-height: 100dvh;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    padding: max(12px, env(safe-area-inset-top)) 10px max(12px, env(safe-area-inset-bottom));
+    background: #14453d; color: #fff;
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  main { width: 100%; max-width: 560px; }
+  h1 { margin: 0; font-size: 1.7rem; text-align: center; text-wrap: balance; }
+  #status { margin: 6px 0 14px; min-height: 1.5em; text-align: center; font-size: 1.05rem; }
+  #status.win { font-weight: 800; color: #ffd75e; }
+  #card {
+    display: grid; gap: 4px; padding: 6px;
+    background: #0b2b26; border-radius: 10px;
+  }
+  .cell {
+    position: relative; aspect-ratio: 1; min-width: 0; overflow: hidden;
+    display: flex; align-items: center; justify-content: center;
+    margin: 0; padding: 3px; border: 0; border-radius: 5px;
+    background: #fffaf0; color: #1d2422;
+    font: 600 16px/1.12 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    text-align: center; cursor: pointer; touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent; user-select: none; -webkit-user-select: none;
+  }
+  .cell span { position: relative; max-width: 100%; }
+  .cell::before {
+    content: ""; position: absolute; inset: 5%; border-radius: 50%;
+    background: #ff9d8a; transform: scale(0); transition: transform .15s ease-out;
+  }
+  .cell[aria-pressed="true"]::before { transform: scale(1); }
+  .cell.line { background: #ffd75e; }
+  .cell:focus-visible { outline: 3px solid #7fd6ff; outline-offset: 1px; }
+  footer { margin-top: 14px; text-align: center; }
+  #clear {
+    min-height: 44px; padding: 0 18px; border: 1px solid #8fb5ac; border-radius: 8px;
+    background: transparent; color: #fff; font: inherit; cursor: pointer;
+  }
+  #offline { margin: 10px 0 0; min-height: 1.4em; font-size: .9rem; color: #cfe2dd; }
+  #note { margin: 10px 0 0; font-size: .9rem; color: #cfe2dd; }
+  @media (prefers-reduced-motion: reduce) { .cell::before { transition: none; } }
+</style>
+</head>
+<body>
+<main>
+  <h1 id="title"></h1>
+  <p id="status" role="status"></p>
+  <div id="card" role="group" aria-label="Bingo card"></div>
+  <footer>
+    <button id="clear" type="button">Clear my marks</button>
+    <p id="offline" role="status"></p>
+    <p id="note" hidden>This browser is blocking storage, so your card won't be saved.</p>
+  </footer>
+</main>
+
+<script>
+/* ============ EDIT THIS PART ============ */
+
+const TITLE = "Enchanted Rock Bingo";
+const FREE_SPACE = "FREE";
+
+// Change this (enchanted-rock-2, -3...) to give everyone a brand new card.
+// Leave it alone and returning players keep the card they have.
+const GAME_ID = "enchanted-rock-1";
+
+// One item per line. At least 24 are needed for a 5x5 card.
+const ITEMS = `
+"Are we there yet?"
+Spot a cactus
+See a lizard
+See a rock climber
+"My legs hurt"
+Buy something peach
+Christmas lights still up
+Stop for barbecue
+Bella befriends an animal
+Holly claims she's great at something
+Dead deer spotted
+Live deer spotted
+Wine spill
+Cactus needles in someone's socks
+A slip and fall
+Hear an F-bomb from someone not in our group
+Someone complains about the crowds
+Travis wins a game
+Holly gets irritated with her dad
+Michelle comforts someone
+A party member is asked to put their phone away
+We hear the same song get repeated
+Bruce repeats a story
+Hippy spotted
+Take a photo of another group
+Someone falls asleep not in their bed
+Andrew wears something vintage
+Holly complains about her phone camera
+`;
+
+/* ============ END OF EDITS ============ */
+
+const items = [...new Set(ITEMS.split("\n").map(s => s.trim()).filter(Boolean))];
+const KEY = "bingo:" + location.pathname + ":" + GAME_ID;
+const $ = id => document.getElementById(id);
+const cardEl = $("card"), statusEl = $("status");
+
+function random(n) {
+  if (window.crypto && crypto.getRandomValues) {
+    return Math.floor(crypto.getRandomValues(new Uint32Array(1))[0] / 4294967296 * n);
+  }
+  return Math.floor(Math.random() * n);
+}
+
+function newCard() {
+  const size = items.length >= 24 ? 5 : 3;
+  const pool = items.slice();
+  for (let i = pool.length - 1; i > 0; i--) {
+    const j = random(i + 1);
+    [pool[i], pool[j]] = [pool[j], pool[i]];
+  }
+  const middle = (size * size - 1) / 2;
+  const cells = pool.slice(0, size * size - 1);
+  cells.splice(middle, 0, FREE_SPACE);
+  return { size, cells, marks: cells.map((_, i) => i === middle) };
+}
+
+function load() {
+  try {
+    const s = JSON.parse(localStorage.getItem(KEY));
+    const n = s && s.size * s.size;
+    if (s && (s.size === 5 || s.size === 3) && s.cells.length === n && s.marks.length === n) return s;
+  } catch (e) {}
+  return null;
+}
+
+function save() {
+  try { localStorage.setItem(KEY, JSON.stringify(state)); }
+  catch (e) { $("note").hidden = false; }
+}
+
+function winningLines() {
+  const n = state.size, r = [...Array(n).keys()], lines = [];
+  r.forEach(a => {
+    lines.push(r.map(b => a * n + b));
+    lines.push(r.map(b => b * n + a));
+  });
+  lines.push(r.map(a => a * n + a), r.map(a => a * n + n - 1 - a));
+  return lines.filter(l => l.every(i => state.marks[i]));
+}
+
+function update() {
+  const wins = winningLines(), winning = new Set(wins.flat());
+  [...cardEl.children].forEach((b, i) => {
+    b.setAttribute("aria-pressed", String(!!state.marks[i]));
+    b.classList.toggle("line", winning.has(i));
+  });
+  statusEl.classList.toggle("win", wins.length > 0);
+  statusEl.textContent =
+    state.marks.every(Boolean) ? "Blackout! Full card!" :
+    wins.length > 1 ? "BINGO! " + wins.length + " lines" :
+    wins.length ? "BINGO!" : "Tap a square to mark it";
+}
+
+// Shrink text only in the squares that need it.
+function fit() {
+  for (const b of cardEl.children) {
+    const t = b.firstChild;
+    let px = Math.min(20, b.clientWidth * 0.24);
+    b.style.fontSize = px + "px";
+    while (px > 8 && (t.scrollWidth > b.clientWidth - 6 || t.offsetHeight > b.clientHeight - 6)) {
+      px -= 0.5;
+      b.style.fontSize = px + "px";
+    }
+    t.style.overflowWrap = px <= 8 ? "anywhere" : "";
+  }
+}
+
+function build() {
+  cardEl.style.gridTemplateColumns = "repeat(" + state.size + ", minmax(0, 1fr))";
+  state.cells.forEach((text, i) => {
+    const b = document.createElement("button"), t = document.createElement("span");
+    b.type = "button"; b.className = "cell"; t.textContent = text; b.append(t);
+    if (i !== (state.cells.length - 1) / 2) {
+      b.addEventListener("click", () => { state.marks[i] = !state.marks[i]; save(); update(); });
+    }
+    cardEl.append(b);
+  });
+}
+
+document.title = TITLE;
+$("title").textContent = TITLE;
+let state = null;
+if (items.length < 8) {
+  statusEl.textContent = "Add at least 8 items to play (24 for a full card).";
+  $("clear").hidden = true;
+} else {
+  state = load() || newCard();
+  save(); build(); update(); fit();
+  addEventListener("resize", fit);
+  $("clear").addEventListener("click", () => {
+    if (!confirm("Clear all your marks? You'll keep the same card.")) return;
+    state.marks = state.marks.map((_, i) => i === (state.cells.length - 1) / 2);
+    save(); update();
+  });
+}
+
+if ("serviceWorker" in navigator) {
+  navigator.serviceWorker.register("sw.js").catch(() => {});
+  navigator.serviceWorker.ready.then(() => {
+    $("offline").textContent = "Saved on this phone. Works without a signal.";
+  });
+}
+</script>
+</body>
+</html>
